@@ -15,9 +15,6 @@ jobs:
     runs-on: macos-latest
     strategy:
       fail-fast: false
-      # macOS runners are slow to acquire and queued jobs are cancelled after
-      # 15 minutes, so run the Ruby versions one after the other.
-      max-parallel: 1
       matrix:
         ruby: ['3.4', '4.0']
     steps:
