@@ -1,0 +1,61 @@
+# frozen_string_literal: true
+
+require_relative "box3d_bindings/version"
+require "box3d_native"
+
+module Box3D
+  # Value objects returned by the world's event and query methods. The C
+  # extension returns raw tuples; these wrap them with named accessors.
+  ContactBeginEvent = Data.define(:shape_a, :shape_b)
+  ContactEndEvent = Data.define(:shape_a, :shape_b)
+  ContactHitEvent = Data.define(:shape_a, :shape_b, :point, :normal, :approach_speed)
+  SensorBeginEvent = Data.define(:sensor, :visitor)
+  SensorEndEvent = Data.define(:sensor, :visitor)
+  RayHit = Data.define(:shape, :point, :normal, :fraction)
+
+  class World
+    def contact_begin_events
+      contact_begin_events_raw.map do |shape_a, shape_b|
+        ContactBeginEvent.new(shape_a: shape_a, shape_b: shape_b)
+      end
+    end
+
+    def contact_end_events
+      contact_end_events_raw.map do |shape_a, shape_b|
+        ContactEndEvent.new(shape_a: shape_a, shape_b: shape_b)
+      end
+    end
+
+    def contact_hit_events
+      contact_hit_events_raw.map do |shape_a, shape_b, point, normal, approach_speed|
+        ContactHitEvent.new(
+          shape_a: shape_a,
+          shape_b: shape_b,
+          point: point,
+          normal: normal,
+          approach_speed: approach_speed
+        )
+      end
+    end
+
+    def sensor_begin_events
+      sensor_begin_events_raw.map do |sensor, visitor|
+        SensorBeginEvent.new(sensor: sensor, visitor: visitor)
+      end
+    end
+
+    def sensor_end_events
+      sensor_end_events_raw.map do |sensor, visitor|
+        SensorEndEvent.new(sensor: sensor, visitor: visitor)
+      end
+    end
+
+    def cast_ray_closest(origin, translation, **filter)
+      result = cast_ray_closest_raw(origin, translation, **filter)
+      return nil unless result
+
+      shape, point, normal, fraction = result
+      RayHit.new(shape: shape, point: point, normal: normal, fraction: fraction)
+    end
+  end
+end

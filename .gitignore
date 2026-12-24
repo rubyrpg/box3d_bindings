@@ -1,0 +1,19 @@
+# idea
+.idea/
+
+# mac folders
+.DS_Store
+
+# Build artifacts
+tmp/
+*.gem
+lib/*.bundle
+lib/*.so
+lib/*.dll
+Gemfile.lock
+mkmf.log
+*.o
+*.dSYM
+ext/**/Makefile
+ext/**/extconf.h
+ext/**/*.o
