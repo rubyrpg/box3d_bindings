@@ -1,0 +1,110 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.4', '4.0']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Build native extension
+        run: bundle exec rake compile
+
+      - name: Run tests
+        run: bundle exec rspec
+
+      - name: Build and install gem
+        run: |
+          gem build box3d_bindings.gemspec
+          gem install box3d_bindings-*.gem
+
+      - name: Verify gem loads and simulates
+        run: |
+          ruby -e "require 'box3d_bindings'; w = Box3D::World.new; b = w.create_body(type: :dynamic); b.create_sphere_shape(radius: 0.5); w.step(1.0 / 60.0, 4); w.destroy; puts 'box3d_bindings loaded and simulated successfully'"
+
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.4', '4.0']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Build native extension
+        run: bundle exec rake compile
+
+      - name: Run tests
+        run: bundle exec rspec
+
+      - name: Build and install gem
+        run: |
+          gem build box3d_bindings.gemspec
+          gem install box3d_bindings-*.gem
+
+      - name: Verify gem loads and simulates
+        run: |
+          ruby -e "require 'box3d_bindings'; w = Box3D::World.new; b = w.create_body(type: :dynamic); b.create_sphere_shape(radius: 0.5); w.step(1.0 / 60.0, 4); w.destroy; puts 'box3d_bindings loaded and simulated successfully'"
+
+      - name: Verify gem loads without extensions copied into lib
+        run: |
+          printf ':install_extension_in_lib: false\n' > /tmp/gemrc
+          GEM_HOME=/tmp/gem-home GEM_PATH=/tmp/gem-home GEMRC=/tmp/gemrc \
+            gem install --no-document box3d_bindings-*.gem
+          GEM_HOME=/tmp/gem-home GEM_PATH=/tmp/gem-home \
+            ruby -e "require 'box3d_bindings'; w = Box3D::World.new; b = w.create_body(type: :dynamic); b.create_sphere_shape(radius: 0.5); w.step(1.0 / 60.0, 4); w.destroy; puts 'box3d_bindings loaded and simulated successfully without install_extension_in_lib'"
+
+  build-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ['3.4', '4.0']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Build native extension
+        run: bundle exec rake compile
+
+      - name: Run tests
+        run: bundle exec rspec
+
+      - name: Build and install gem
+        run: |
+          gem build box3d_bindings.gemspec
+          gem install box3d_bindings-*.gem
+
+      - name: Verify gem loads and simulates
+        run: |
+          ruby -e "require 'box3d_bindings'; w = Box3D::World.new; b = w.create_body(type: :dynamic); b.create_sphere_shape(radius: 0.5); w.step(1.0 / 60.0, 4); w.destroy; puts 'box3d_bindings loaded and simulated successfully'"
