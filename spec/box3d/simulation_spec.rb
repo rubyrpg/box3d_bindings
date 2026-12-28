@@ -80,8 +80,10 @@ RSpec.describe "Box3D simulation" do
       hit = hits.first
       expect(same_shape_pair?(hit.shape_a, hit.shape_b, floor_shape, sphere_shape)).to be(true)
       expect(hit.approach_speed).to be > 1.0
-      expect(hit.point.length).to eq(3)
-      expect(hit.normal.length).to eq(3)
+      expect(hit.point).to be_a(Vector)
+      expect(hit.point.size).to eq(3)
+      expect(hit.normal).to be_a(Vector)
+      expect(hit.normal.size).to eq(3)
     end
 
     it "reports contact end events when shapes separate" do

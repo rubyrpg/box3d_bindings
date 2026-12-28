@@ -37,6 +37,8 @@ static VALUE cWorld;
 static VALUE cBody;
 static VALUE cShape;
 static VALUE eError;
+static VALUE cVector; // Vector (from the matrix gem)
+static ID id_elements;
 
 static void world_free(void *ptr) {
   world_t *world = ptr;
@@ -193,21 +195,43 @@ static VALUE check_seq(VALUE value, long length, const char *what) {
   return array;
 }
 
+// Vectors are Vector objects (from the matrix gem). Reading the internal
+// @elements array directly avoids a Ruby-level to_a/validation round trip on
+// every call; plain arrays are still accepted for convenience.
+static VALUE parse_vector_components(VALUE value, long length, const char *what) {
+  if (rb_obj_is_kind_of(value, cVector)) {
+    VALUE elements = rb_ivar_get(value, id_elements);
+    if (!RB_TYPE_P(elements, T_ARRAY) || RARRAY_LEN(elements) != length) {
+      rb_raise(rb_eArgError, "%s must be a Vector with %ld elements", what, length);
+    }
+    return elements;
+  }
+
+  VALUE array = rb_check_array_type(value);
+  if (NIL_P(array)) {
+    rb_raise(rb_eArgError, "%s must be a Vector or an Array", what);
+  }
+  if (RARRAY_LEN(array) != length) {
+    rb_raise(rb_eArgError, "%s must have %ld elements", what, length);
+  }
+  return array;
+}
+
 static b3Vec3 parse_vec3(VALUE value, const char *what) {
-  VALUE array = check_seq(value, 3, what);
+  VALUE components = parse_vector_components(value, 3, what);
   b3Vec3 result;
-  result.x = (float)to_double(RARRAY_AREF(array, 0), what);
-  result.y = (float)to_double(RARRAY_AREF(array, 1), what);
-  result.z = (float)to_double(RARRAY_AREF(array, 2), what);
+  result.x = (float)to_double(RARRAY_AREF(components, 0), what);
+  result.y = (float)to_double(RARRAY_AREF(components, 1), what);
+  result.z = (float)to_double(RARRAY_AREF(components, 2), what);
   return result;
 }
 
 static b3Pos parse_pos(VALUE value, const char *what) {
-  VALUE array = check_seq(value, 3, what);
+  VALUE components = parse_vector_components(value, 3, what);
   b3Pos result;
-  result.x = to_double(RARRAY_AREF(array, 0), what);
-  result.y = to_double(RARRAY_AREF(array, 1), what);
-  result.z = to_double(RARRAY_AREF(array, 2), what);
+  result.x = to_double(RARRAY_AREF(components, 0), what);
+  result.y = to_double(RARRAY_AREF(components, 1), what);
+  result.z = to_double(RARRAY_AREF(components, 2), what);
   return result;
 }
 
@@ -234,12 +258,21 @@ static b3Quat parse_quat(VALUE value, const char *what) {
   return q;
 }
 
+// Builds a Vector directly from components. Vector stores its elements in
+// @elements and performs no other initialization, so allocating and setting
+// the ivar avoids the Ruby-level Vector[] conversion.
+static VALUE vector_to_ruby(double x, double y, double z) {
+  VALUE vector = rb_obj_alloc(cVector);
+  rb_ivar_set(vector, id_elements, rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z)));
+  return vector;
+}
+
 static VALUE vec_to_ruby(b3Vec3 value) {
-  return rb_ary_new_from_args(3, rb_float_new(value.x), rb_float_new(value.y), rb_float_new(value.z));
+  return vector_to_ruby((double)value.x, (double)value.y, (double)value.z);
 }
 
 static VALUE pos_to_ruby(b3Pos value) {
-  return rb_ary_new_from_args(3, rb_float_new(value.x), rb_float_new(value.y), rb_float_new(value.z));
+  return vector_to_ruby(value.x, value.y, value.z);
 }
 
 static VALUE quat_to_ruby(b3Quat value) {
@@ -1366,6 +1399,10 @@ static VALUE shape_hash(VALUE self) {
 // ---------------------------------------------------------------------------
 
 void Init_box3d_native(void) {
+  rb_require("matrix");
+  cVector = rb_const_get(rb_cObject, rb_intern("Vector"));
+  id_elements = rb_intern("@elements");
+
   mBox3D = rb_define_module("Box3D");
   eError = rb_define_class_under(mBox3D, "Error", rb_eStandardError);
 
