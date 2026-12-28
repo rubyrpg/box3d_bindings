@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "box3d_bindings/version"
+require "matrix"
 require "box3d_native"
 
 module Box3D

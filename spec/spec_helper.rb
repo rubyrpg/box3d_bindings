@@ -21,8 +21,8 @@ module Box3DSpecHelpers
   end
 
   def expect_vec(actual, expected, tolerance: 1e-4)
-    expect(actual).to be_an(Array)
-    expect(actual.length).to eq(expected.length)
+    expect(actual).to be_a(Vector)
+    expect(actual.size).to eq(expected.length)
     expected.each_with_index do |value, index|
       expect(actual[index]).to be_within(tolerance).of(value)
     end

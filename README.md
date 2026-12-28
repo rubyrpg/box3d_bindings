@@ -29,8 +29,9 @@ require "box3d_bindings"
 
 ## Conventions
 
-- Units are Box3D's: metres, kilograms, seconds. Gravity defaults to `[0, -10, 0]`.
-- Vectors are `[x, y, z]` arrays of numbers.
+- Units are Box3D's: metres, kilograms, seconds. Gravity defaults to `Vector[0, -10, 0]`.
+- Vectors are `Vector` objects from the [matrix](https://rubygems.org/gems/matrix) gem,
+  both as input and output. Plain `[x, y, z]` arrays are also accepted as input.
 - Quaternions are `[x, y, z, w]` arrays (Box3D's `b3Quat`: vector part first, then
   scalar). They are normalized on input.
 - Body positions are the body **origin**. Linear velocity is the velocity of the
@@ -47,18 +48,18 @@ require "box3d_bindings"
 ```ruby
 require "box3d_bindings"
 
-world = Box3D::World.new(gravity: [0, -9.81, 0])
+world = Box3D::World.new(gravity: Vector[0, -9.81, 0])
 
 floor = world.create_body(type: :static)
-floor.create_box_shape(half_extents: [20, 0.5, 20], friction: 0.6)
+floor.create_box_shape(half_extents: Vector[20, 0.5, 20], friction: 0.6)
 
-crate = world.create_body(type: :dynamic, position: [0, 4, 0], name: "crate")
-crate.create_box_shape(half_extents: [0.5, 0.5, 0.5], density: 1.0, restitution: 0.2)
+crate = world.create_body(type: :dynamic, position: Vector[0, 4, 0], name: "crate")
+crate.create_box_shape(half_extents: Vector[0.5, 0.5, 0.5], density: 1.0, restitution: 0.2)
 
 60.times { world.step(1.0 / 60.0, 4) } # fixed step, 4 sub-steps (Box3D's recommendation)
 
-crate.position      # => [x, y, z]
-crate.linear_velocity
+crate.position      # => Vector[x, y, z]
+crate.linear_velocity # => Vector[x, y, z]
 crate.awake?
 world.destroy
 ```
@@ -68,9 +69,9 @@ world.destroy
 ### `Box3D::World`
 
 ```ruby
-Box3D::World.new(gravity: [0, -10, 0], enable_sleep: true, enable_continuous: true, worker_count: 1)
-world.gravity                      # => [x, y, z]
-world.gravity = [0, -9.81, 0]
+Box3D::World.new(gravity: Vector[0, -10, 0], enable_sleep: true, enable_continuous: true, worker_count: 1)
+world.gravity                      # => Vector[x, y, z]
+world.gravity = Vector[0, -9.81, 0]
 world.step(time_step, sub_steps = 4)
 world.create_body(**options)       # => Box3D::Body
 world.cast_ray_closest(origin, translation, mask_bits: ..., category_bits: ...) # => RayHit or nil
@@ -98,7 +99,7 @@ All options are optional. Box3D's default body type is `:static`.
 | Option | Meaning |
 |---|---|
 | `type:` | `:static`, `:kinematic` or `:dynamic` |
-| `position:` | world position `[x, y, z]` |
+| `position:` | world position `Vector[x, y, z]` |
 | `rotation:` | world rotation quaternion `[x, y, z, w]` |
 | `linear_velocity:`, `angular_velocity:` | initial velocities (m/s, rad/s) |
 | `linear_damping:`, `angular_damping:` | damping coefficients |
@@ -118,17 +119,17 @@ body.valid?
 body.destroy                       # idempotent; destroys its shapes too
 body.type                          # => :static / :kinematic / :dynamic
 body.type = :kinematic
-body.position                      # => [x, y, z]
-body.position = [1, 2, 3]          # teleport (does not wake the body)
-body.rotation                      # => [x, y, z, w]
+body.position                      # => Vector[x, y, z]
+body.position = Vector[1, 2, 3]    # teleport (does not wake the body)
+body.rotation                      # => [x, y, z, w] quaternion (Array)
 body.rotation = [0, 0, 0, 1]
 body.transform                     # => [position, rotation]
-body.set_transform([1, 2, 3], [0, 0, 0, 1])
+body.set_transform(Vector[1, 2, 3], [0, 0, 0, 1])
 
-body.linear_velocity               # => [x, y, z] (centre-of-mass velocity)
-body.linear_velocity = [1, 0, 0]
-body.angular_velocity              # => [x, y, z] radians/second (world space)
-body.angular_velocity = [0, 1, 0]
+body.linear_velocity               # => Vector[x, y, z] (centre-of-mass velocity)
+body.linear_velocity = Vector[1, 0, 0]
+body.angular_velocity              # => Vector[x, y, z] radians/second (world space)
+body.angular_velocity = Vector[0, 1, 0]
 
 body.linear_damping / body.linear_damping = 0.05
 body.angular_damping / body.angular_damping = 0.05
@@ -136,8 +137,8 @@ body.gravity_scale / body.gravity_scale = 0.0
 
 body.mass                          # => Float (computed from shape density/volume)
 body.inverse_mass
-body.local_center_of_mass          # => [x, y, z]
-body.world_center_of_mass          # => [x, y, z]
+body.local_center_of_mass          # => Vector[x, y, z]
+body.world_center_of_mass          # => Vector[x, y, z]
 
 body.awake? / body.awake = true
 body.sleep_enabled? / body.sleep_enabled = false
@@ -148,11 +149,11 @@ body.motion_locks                  # => { linear: [:x], angular: [] }
 body.motion_locks = { linear: [:x, :z], angular: [:y] }
 body.name / body.name = "crate"
 
-body.world_point(local_point)      # => world position
-body.local_point(world_point)      # => local point
-body.world_vector(local_vector)    # => world vector
-body.local_vector(world_vector)    # => local vector
-body.world_point_velocity(world_point) # => [x, y, z]
+body.world_point(local_point)      # => Vector world position
+body.local_point(world_point)      # => Vector local point
+body.world_vector(local_vector)    # => Vector world vector
+body.local_vector(world_vector)    # => Vector local vector
+body.world_point_velocity(world_point) # => Vector[x, y, z]
 
 # Forces and impulses (world space). `wake:` defaults to true.
 body.apply_force(force, point)
@@ -164,9 +165,9 @@ body.apply_angular_impulse(impulse)
 
 # Shapes (newest shape first, as returned by Box3D)
 body.shapes                        # => [Box3D::Shape, ...]
-body.create_sphere_shape(radius:, center: [0, 0, 0], **shape_options)
-body.create_box_shape(half_extents:, center: [0, 0, 0], rotation: [0, 0, 0, 1], **shape_options)
-body.create_capsule_shape(radius:, center1: [0, 0, 0], center2: [0, 0, 0], **shape_options)
+body.create_sphere_shape(radius:, center: Vector[0, 0, 0], **shape_options)
+body.create_box_shape(half_extents:, center: Vector[0, 0, 0], rotation: [0, 0, 0, 1], **shape_options)
+body.create_capsule_shape(radius:, center1: Vector[0, 0, 0], center2: Vector[0, 0, 0], **shape_options)
 ```
 
 Forces and torques accumulate during a step and Box3D clears them at the end of
@@ -226,10 +227,10 @@ world.contact_hit_events   # => [ContactHitEvent(shape_a:, shape_b:, point:, nor
 world.sensor_begin_events  # => [SensorBeginEvent(sensor:, visitor:), ...]
 world.sensor_end_events    # => [SensorEndEvent(sensor:, visitor:), ...]
 
-hit = world.cast_ray_closest([0, 5, 0], [0, -10, 0])
+hit = world.cast_ray_closest(Vector[0, 5, 0], Vector[0, -10, 0])
 hit.shape                  # => Box3D::Shape
-hit.point                  # => [x, y, z]
-hit.normal                 # => [x, y, z]
+hit.point                  # => Vector[x, y, z]
+hit.normal                 # => Vector[x, y, z]
 hit.fraction               # => 0.0..1.0 along the translation
 ```
 
