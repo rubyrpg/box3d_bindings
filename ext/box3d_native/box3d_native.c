@@ -37,14 +37,8 @@ static VALUE cWorld;
 static VALUE cBody;
 static VALUE cShape;
 static VALUE eError;
-typedef enum {
-  VECTOR_ADAPTER_ARRAY = 0,
-  VECTOR_ADAPTER_MATRIX = 1
-} vector_adapter_t;
-
 static VALUE cVector; // Vector (from the matrix gem), resolved when :matrix is selected
 static ID id_elements;
-static vector_adapter_t vector_adapter = VECTOR_ADAPTER_ARRAY;
 
 static void world_free(void *ptr) {
   world_t *world = ptr;
@@ -201,33 +195,71 @@ static VALUE check_seq(VALUE value, long length, const char *what) {
   return array;
 }
 
-// Each vector adapter accepts only its own type: arrays for :array, Vector
-// objects (matrix gem) for :matrix. For Vector, the internal @elements array is
-// read directly to avoid a Ruby-level to_a/validation round trip.
-static VALUE parse_vector_components(VALUE value, long length, const char *what) {
-  if (vector_adapter == VECTOR_ADAPTER_MATRIX) {
-    if (!rb_obj_is_kind_of(value, cVector)) {
-      rb_raise(rb_eArgError, "%s must be a Vector when the vector adapter is :matrix", what);
-    }
-    VALUE elements = rb_ivar_get(value, id_elements);
-    if (!RB_TYPE_P(elements, T_ARRAY) || RARRAY_LEN(elements) != length) {
-      rb_raise(rb_eArgError, "%s must be a Vector with %ld elements", what, length);
-    }
-    return elements;
-  }
+// ---------------------------------------------------------------------------
+// Vector adapters
+// ---------------------------------------------------------------------------
+// A selected adapter slots its parse/build functions into active_vector_adapter
+// so vec_to_ruby/pos_to_ruby and parse_vec3/parse_pos call it directly, without
+// branching on the adapter kind.
 
-  VALUE array = rb_check_array_type(value);
-  if (NIL_P(array)) {
+typedef VALUE (*vector_parser_fn)(VALUE value, const char *what);
+typedef VALUE (*vector_builder_fn)(double x, double y, double z);
+
+typedef struct {
+  vector_parser_fn parse;
+  vector_builder_fn build;
+} vector_adapter_t;
+
+// :array - vectors are plain [x, y, z] arrays.
+static VALUE vector_parse_array(VALUE value, const char *what) {
+  VALUE components = rb_check_array_type(value);
+  if (NIL_P(components)) {
     rb_raise(rb_eArgError, "%s must be an Array when the vector adapter is :array", what);
   }
-  if (RARRAY_LEN(array) != length) {
-    rb_raise(rb_eArgError, "%s must have %ld elements", what, length);
+  if (RARRAY_LEN(components) != 3) {
+    rb_raise(rb_eArgError, "%s must have 3 elements", what);
   }
-  return array;
+  return components;
 }
 
+static VALUE vector_build_array(double x, double y, double z) {
+  return rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z));
+}
+
+// :matrix - vectors are Vector objects from the matrix gem. Their internal
+// @elements array is read/written directly to avoid a Ruby-level to_a /
+// Vector[] round trip.
+static VALUE vector_parse_matrix(VALUE value, const char *what) {
+  if (!rb_obj_is_kind_of(value, cVector)) {
+    rb_raise(rb_eArgError, "%s must be a Vector when the vector adapter is :matrix", what);
+  }
+  VALUE elements = rb_ivar_get(value, id_elements);
+  if (!RB_TYPE_P(elements, T_ARRAY) || RARRAY_LEN(elements) != 3) {
+    rb_raise(rb_eArgError, "%s must be a Vector with 3 elements", what);
+  }
+  return elements;
+}
+
+static VALUE vector_build_matrix(double x, double y, double z) {
+  VALUE vector = rb_obj_alloc(cVector);
+  rb_ivar_set(vector, id_elements, rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z)));
+  return vector;
+}
+
+static const vector_adapter_t vector_adapter_array = {
+  vector_parse_array,
+  vector_build_array,
+};
+
+static const vector_adapter_t vector_adapter_matrix = {
+  vector_parse_matrix,
+  vector_build_matrix,
+};
+
+static const vector_adapter_t *active_vector_adapter = &vector_adapter_array;
+
 static b3Vec3 parse_vec3(VALUE value, const char *what) {
-  VALUE components = parse_vector_components(value, 3, what);
+  VALUE components = active_vector_adapter->parse(value, what);
   b3Vec3 result;
   result.x = (float)to_double(RARRAY_AREF(components, 0), what);
   result.y = (float)to_double(RARRAY_AREF(components, 1), what);
@@ -236,7 +268,7 @@ static b3Vec3 parse_vec3(VALUE value, const char *what) {
 }
 
 static b3Pos parse_pos(VALUE value, const char *what) {
-  VALUE components = parse_vector_components(value, 3, what);
+  VALUE components = active_vector_adapter->parse(value, what);
   b3Pos result;
   result.x = to_double(RARRAY_AREF(components, 0), what);
   result.y = to_double(RARRAY_AREF(components, 1), what);
@@ -267,17 +299,8 @@ static b3Quat parse_quat(VALUE value, const char *what) {
   return q;
 }
 
-// Builds the configured vector type from components. For :matrix, Vector stores
-// its elements in @elements and performs no other initialization, so allocating
-// and setting the ivar avoids the Ruby-level Vector[] conversion.
 static VALUE vector_to_ruby(double x, double y, double z) {
-  VALUE elements = rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z));
-  if (vector_adapter == VECTOR_ADAPTER_MATRIX) {
-    VALUE vector = rb_obj_alloc(cVector);
-    rb_ivar_set(vector, id_elements, elements);
-    return vector;
-  }
-  return elements;
+  return active_vector_adapter->build(x, y, z);
 }
 
 static VALUE vec_to_ruby(b3Vec3 value) {
@@ -1416,9 +1439,9 @@ static VALUE native_set_vector_adapter(VALUE self, VALUE adapter) {
   if (adapter == ID2SYM(rb_intern("matrix"))) {
     cVector = rb_const_get(rb_cObject, rb_intern("Vector"));
     id_elements = rb_intern("@elements");
-    vector_adapter = VECTOR_ADAPTER_MATRIX;
+    active_vector_adapter = &vector_adapter_matrix;
   } else if (adapter == ID2SYM(rb_intern("array"))) {
-    vector_adapter = VECTOR_ADAPTER_ARRAY;
+    active_vector_adapter = &vector_adapter_array;
   } else {
     rb_raise(rb_eArgError, "unknown vector adapter");
   }
