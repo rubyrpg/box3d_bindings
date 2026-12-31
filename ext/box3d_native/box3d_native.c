@@ -38,6 +38,10 @@ static VALUE cBody;
 static VALUE cShape;
 static VALUE eError;
 static VALUE cVector; // Vector (from the matrix gem), resolved when :matrix is selected
+static VALUE cVec3;   // CGLM::Vec3 (from cglm_bindings), resolved when :cglm is selected
+static VALUE cQuat;   // CGLM::Quat (from cglm_bindings), resolved when :cglm is selected
+static const rb_data_type_t *cglm_vec3_data_type;
+static const rb_data_type_t *cglm_quat_data_type;
 static ID id_elements;
 
 static void world_free(void *ptr) {
@@ -196,22 +200,26 @@ static VALUE check_seq(VALUE value, long length, const char *what) {
 }
 
 // ---------------------------------------------------------------------------
-// Vector adapters
+// Vector and quaternion adapters
 // ---------------------------------------------------------------------------
 // A selected adapter slots its parse/build functions into active_vector_adapter
-// so vec_to_ruby/pos_to_ruby and parse_vec3/parse_pos call it directly, without
-// branching on the adapter kind.
+// so vec_to_ruby/pos_to_ruby/quat_to_ruby and parse_vec3/parse_pos/parse_quat
+// call it directly, without branching on the adapter kind.
 
-typedef VALUE (*vector_parser_fn)(VALUE value, const char *what);
+typedef void (*vector_parser_fn)(VALUE value, const char *what, double *x, double *y, double *z);
 typedef VALUE (*vector_builder_fn)(double x, double y, double z);
+typedef void (*quat_parser_fn)(VALUE value, const char *what, double *x, double *y, double *z, double *w);
+typedef VALUE (*quat_builder_fn)(double x, double y, double z, double w);
 
 typedef struct {
   vector_parser_fn parse;
   vector_builder_fn build;
+  quat_parser_fn parse_quat;
+  quat_builder_fn build_quat;
 } vector_adapter_t;
 
-// :array - vectors are plain [x, y, z] arrays.
-static VALUE vector_parse_array(VALUE value, const char *what) {
+// :array - vectors and quaternions are plain Ruby arrays.
+static void vector_parse_array(VALUE value, const char *what, double *x, double *y, double *z) {
   VALUE components = rb_check_array_type(value);
   if (NIL_P(components)) {
     rb_raise(rb_eArgError, "%s must be an Array when the vector adapter is :array", what);
@@ -219,17 +227,31 @@ static VALUE vector_parse_array(VALUE value, const char *what) {
   if (RARRAY_LEN(components) != 3) {
     rb_raise(rb_eArgError, "%s must have 3 elements", what);
   }
-  return components;
+  *x = to_double(RARRAY_AREF(components, 0), what);
+  *y = to_double(RARRAY_AREF(components, 1), what);
+  *z = to_double(RARRAY_AREF(components, 2), what);
 }
 
 static VALUE vector_build_array(double x, double y, double z) {
   return rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z));
 }
 
+static void quat_parse_array(VALUE value, const char *what, double *x, double *y, double *z, double *w) {
+  VALUE array = check_seq(value, 4, what);
+  *x = to_double(RARRAY_AREF(array, 0), what);
+  *y = to_double(RARRAY_AREF(array, 1), what);
+  *z = to_double(RARRAY_AREF(array, 2), what);
+  *w = to_double(RARRAY_AREF(array, 3), what);
+}
+
+static VALUE quat_build_array(double x, double y, double z, double w) {
+  return rb_ary_new_from_args(4, rb_float_new(x), rb_float_new(y), rb_float_new(z), rb_float_new(w));
+}
+
 // :matrix - vectors are Vector objects from the matrix gem. Their internal
 // @elements array is read/written directly to avoid a Ruby-level to_a /
-// Vector[] round trip.
-static VALUE vector_parse_matrix(VALUE value, const char *what) {
+// Vector[] round trip. Quaternions stay arrays under this adapter.
+static void vector_parse_matrix(VALUE value, const char *what, double *x, double *y, double *z) {
   if (!rb_obj_is_kind_of(value, cVector)) {
     rb_raise(rb_eArgError, "%s must be a Vector when the vector adapter is :matrix", what);
   }
@@ -237,7 +259,9 @@ static VALUE vector_parse_matrix(VALUE value, const char *what) {
   if (!RB_TYPE_P(elements, T_ARRAY) || RARRAY_LEN(elements) != 3) {
     rb_raise(rb_eArgError, "%s must be a Vector with 3 elements", what);
   }
-  return elements;
+  *x = to_double(RARRAY_AREF(elements, 0), what);
+  *y = to_double(RARRAY_AREF(elements, 1), what);
+  *z = to_double(RARRAY_AREF(elements, 2), what);
 }
 
 static VALUE vector_build_matrix(double x, double y, double z) {
@@ -246,46 +270,127 @@ static VALUE vector_build_matrix(double x, double y, double z) {
   return vector;
 }
 
+// :cglm - vectors are CGLM::Vec3 and quaternions are CGLM::Quat from the
+// cglm_bindings gem. CGLM::Vec3 / CGLM::Quat carry cglm's inline float[3] /
+// float[4] structs inside TypedData, so read and write their payload directly
+// (no Ruby method dispatch or intermediate arrays). native_set_vector_adapter
+// checks the layout once and caches the cglm_bindings data types.
+static bool cglm_typed_p(VALUE value, const rb_data_type_t *type) {
+  return RB_TYPE_P(value, T_DATA) && RTYPEDDATA_P(value) && RTYPEDDATA_TYPE(value) == type;
+}
+
+static void vector_parse_cglm(VALUE value, const char *what, double *x, double *y, double *z) {
+  if (!cglm_typed_p(value, cglm_vec3_data_type)) {
+    rb_raise(rb_eArgError, "%s must be a CGLM::Vec3 when the vector adapter is :cglm", what);
+  }
+  const float *components = (const float *)RTYPEDDATA_DATA(value);
+  *x = (double)components[0];
+  *y = (double)components[1];
+  *z = (double)components[2];
+}
+
+static VALUE vector_build_cglm(double x, double y, double z) {
+  VALUE vector = rb_obj_alloc(cVec3);
+  float *components = (float *)RTYPEDDATA_DATA(vector);
+  components[0] = (float)x;
+  components[1] = (float)y;
+  components[2] = (float)z;
+  return vector;
+}
+
+static void quat_parse_cglm(VALUE value, const char *what, double *x, double *y, double *z, double *w) {
+  if (!cglm_typed_p(value, cglm_quat_data_type)) {
+    rb_raise(rb_eArgError, "%s must be a CGLM::Quat when the vector adapter is :cglm", what);
+  }
+  const float *components = (const float *)RTYPEDDATA_DATA(value);
+  *x = (double)components[0];
+  *y = (double)components[1];
+  *z = (double)components[2];
+  *w = (double)components[3];
+}
+
+static VALUE quat_build_cglm(double x, double y, double z, double w) {
+  VALUE quat = rb_obj_alloc(cQuat);
+  float *components = (float *)RTYPEDDATA_DATA(quat);
+  components[0] = (float)x;
+  components[1] = (float)y;
+  components[2] = (float)z;
+  components[3] = (float)w;
+  return quat;
+}
+
+// Confirm cglm_bindings actually exposes its inline float[] payload the way
+// the direct read/write paths above assume, so a layout change fails loudly at
+// configuration time instead of silently corrupting values.
+static void verify_cglm_layout(VALUE probe, int count, const char *what) {
+  VALUE expected = rb_ary_new_capa(count);
+  float *raw = (float *)RTYPEDDATA_DATA(probe);
+  for (int i = 0; i < count; i++) {
+    double value = (double)(i + 1) * 0.5;
+    raw[i] = (float)value;
+    rb_ary_push(expected, rb_float_new(value));
+  }
+  VALUE actual = rb_funcall(probe, rb_intern("to_a"), 0);
+  if (!RB_TYPE_P(actual, T_ARRAY) || RARRAY_LEN(actual) != count ||
+      rb_equal(actual, expected) != Qtrue) {
+    rb_raise(rb_eArgError, "The :cglm adapter is incompatible with the %s layout in cglm_bindings", what);
+  }
+}
+
 static const vector_adapter_t vector_adapter_array = {
   vector_parse_array,
   vector_build_array,
+  quat_parse_array,
+  quat_build_array,
 };
 
 static const vector_adapter_t vector_adapter_matrix = {
   vector_parse_matrix,
   vector_build_matrix,
+  quat_parse_array,
+  quat_build_array,
+};
+
+static const vector_adapter_t vector_adapter_cglm = {
+  vector_parse_cglm,
+  vector_build_cglm,
+  quat_parse_cglm,
+  quat_build_cglm,
 };
 
 static const vector_adapter_t *active_vector_adapter = &vector_adapter_array;
 
 static b3Vec3 parse_vec3(VALUE value, const char *what) {
-  VALUE components = active_vector_adapter->parse(value, what);
+  double x, y, z;
+  active_vector_adapter->parse(value, what, &x, &y, &z);
   b3Vec3 result;
-  result.x = (float)to_double(RARRAY_AREF(components, 0), what);
-  result.y = (float)to_double(RARRAY_AREF(components, 1), what);
-  result.z = (float)to_double(RARRAY_AREF(components, 2), what);
+  result.x = (float)x;
+  result.y = (float)y;
+  result.z = (float)z;
   return result;
 }
 
 static b3Pos parse_pos(VALUE value, const char *what) {
-  VALUE components = active_vector_adapter->parse(value, what);
+  double x, y, z;
+  active_vector_adapter->parse(value, what, &x, &y, &z);
   b3Pos result;
-  result.x = to_double(RARRAY_AREF(components, 0), what);
-  result.y = to_double(RARRAY_AREF(components, 1), what);
-  result.z = to_double(RARRAY_AREF(components, 2), what);
+  result.x = x;
+  result.y = y;
+  result.z = z;
   return result;
 }
 
-// Quaternions are [x, y, z, w] (Box3D's b3Quat: vector part v then scalar s).
-// They are normalized on the way in so the C library never sees an invalid
-// rotation.
+// Quaternions are [x, y, z, w] (Box3D's b3Quat: vector part v then scalar s)
+// under :array and :matrix, or CGLM::Quat under :cglm. They are normalized on
+// the way in so the C library never sees an invalid rotation.
 static b3Quat parse_quat(VALUE value, const char *what) {
-  VALUE array = check_seq(value, 4, what);
+  double x, y, z, w;
+  active_vector_adapter->parse_quat(value, what, &x, &y, &z, &w);
   b3Quat q;
-  q.v.x = (float)to_double(RARRAY_AREF(array, 0), what);
-  q.v.y = (float)to_double(RARRAY_AREF(array, 1), what);
-  q.v.z = (float)to_double(RARRAY_AREF(array, 2), what);
-  q.s = (float)to_double(RARRAY_AREF(array, 3), what);
+  q.v.x = (float)x;
+  q.v.y = (float)y;
+  q.v.z = (float)z;
+  q.s = (float)w;
 
   float length_squared = q.v.x * q.v.x + q.v.y * q.v.y + q.v.z * q.v.z + q.s * q.s;
   if (!(length_squared > 1e-12f) || !isfinite(length_squared)) {
@@ -312,12 +417,11 @@ static VALUE pos_to_ruby(b3Pos value) {
 }
 
 static VALUE quat_to_ruby(b3Quat value) {
-  return rb_ary_new_from_args(
-    4,
-    rb_float_new(value.v.x),
-    rb_float_new(value.v.y),
-    rb_float_new(value.v.z),
-    rb_float_new(value.s)
+  return active_vector_adapter->build_quat(
+    (double)value.v.x,
+    (double)value.v.y,
+    (double)value.v.z,
+    (double)value.s
   );
 }
 
@@ -1440,6 +1544,21 @@ static VALUE native_set_vector_adapter(VALUE self, VALUE adapter) {
     cVector = rb_const_get(rb_cObject, rb_intern("Vector"));
     id_elements = rb_intern("@elements");
     active_vector_adapter = &vector_adapter_matrix;
+  } else if (adapter == ID2SYM(rb_intern("cglm"))) {
+    VALUE mCGLM = rb_const_get(rb_cObject, rb_intern("CGLM"));
+    cVec3 = rb_const_get(mCGLM, rb_intern("Vec3"));
+    cQuat = rb_const_get(mCGLM, rb_intern("Quat"));
+    VALUE vec_probe = rb_obj_alloc(cVec3);
+    VALUE quat_probe = rb_obj_alloc(cQuat);
+    if (!RB_TYPE_P(vec_probe, T_DATA) || !RTYPEDDATA_P(vec_probe) ||
+        !RB_TYPE_P(quat_probe, T_DATA) || !RTYPEDDATA_P(quat_probe)) {
+      rb_raise(rb_eArgError, "The :cglm adapter requires TypedData-based CGLM::Vec3 and CGLM::Quat");
+    }
+    cglm_vec3_data_type = RTYPEDDATA_TYPE(vec_probe);
+    cglm_quat_data_type = RTYPEDDATA_TYPE(quat_probe);
+    verify_cglm_layout(vec_probe, 3, "CGLM::Vec3");
+    verify_cglm_layout(quat_probe, 4, "CGLM::Quat");
+    active_vector_adapter = &vector_adapter_cglm;
   } else if (adapter == ID2SYM(rb_intern("array"))) {
     active_vector_adapter = &vector_adapter_array;
   } else {
