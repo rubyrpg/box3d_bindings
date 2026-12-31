@@ -6,7 +6,7 @@ require "box3d_native"
 module Box3D
   # Global configuration for the value types returned and accepted by Box3D.
   class Configuration
-    VECTOR_ADAPTERS = %i[array matrix].freeze
+    VECTOR_ADAPTERS = %i[array matrix cglm].freeze
 
     attr_reader :vector_adapter
 
@@ -14,8 +14,10 @@ module Box3D
       @vector_adapter = :array
     end
 
-    # :array  - vectors are plain [x, y, z] arrays (default)
+    # :array  - vectors are plain [x, y, z] arrays and quaternions are arrays (default)
     # :matrix - vectors are Vector objects from the matrix gem (requires "matrix")
+    # :cglm   - vectors are CGLM::Vec3 and quaternions are CGLM::Quat from the
+    #           cglm_bindings gem (requires "cglm_bindings")
     def vector_adapter=(adapter)
       unless adapter.is_a?(Symbol) && VECTOR_ADAPTERS.include?(adapter)
         raise ArgumentError,
@@ -23,6 +25,7 @@ module Box3D
       end
 
       ensure_matrix_available if adapter == :matrix
+      ensure_cglm_available if adapter == :cglm
       Native.set_vector_adapter(adapter)
       @vector_adapter = adapter
     end
@@ -33,6 +36,12 @@ module Box3D
       require "matrix"
     rescue LoadError => e
       raise LoadError, "The :matrix vector adapter requires the matrix gem (#{e.message})"
+    end
+
+    def ensure_cglm_available
+      require "cglm_bindings"
+    rescue LoadError => e
+      raise LoadError, "The :cglm vector adapter requires the cglm_bindings gem (#{e.message})"
     end
   end
 

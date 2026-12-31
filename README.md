@@ -30,11 +30,14 @@ require "box3d_bindings"
 ## Conventions
 
 - Units are Box3D's: metres, kilograms, seconds. Gravity defaults to `[0, -10, 0]`.
-- Vectors are `[x, y, z]` arrays by default. An optional `:matrix` adapter returns and
-  accepts `Vector` objects from the [matrix](https://rubygems.org/gems/matrix) gem; see
+- Vectors are `[x, y, z]` arrays by default. Optional `:matrix` and `:cglm` adapters
+  return and accept `Vector` objects from the [matrix](https://rubygems.org/gems/matrix)
+  gem or `CGLM::Vec3` objects from the
+  [cglm_bindings](https://rubygems.org/gems/cglm_bindings) gem; see
   [Vector adapters](#vector-adapters).
 - Quaternions are `[x, y, z, w]` arrays (Box3D's `b3Quat`: vector part first, then
-  scalar) under every adapter. They are normalized on input.
+  scalar) under `:array` and `:matrix`, and `CGLM::Quat` objects under `:cglm`. They are
+  normalized on input.
 - Body positions are the body **origin**. Linear velocity is the velocity of the
   body's centre of mass, which only differs from the origin when a body has
   offset shapes.
@@ -46,7 +49,7 @@ require "box3d_bindings"
 
 ## Vector adapters
 
-Vectors can be represented by one of two built-in adapters, configured globally:
+Vectors can be represented by one of three built-in adapters, configured globally:
 
 ```ruby
 Box3D.configure do |config|
@@ -58,15 +61,37 @@ Box3D.config.vector_adapter # => :array
 
 | Adapter | Inputs | Outputs |
 |---|---|---|
-| `:array` (default) | 3-element numeric `[x, y, z]` arrays | plain `[x, y, z]` arrays |
-| `:matrix` | `Vector` objects from the `matrix` gem | `Vector` objects |
+| `:array` (default) | 3-element numeric `[x, y, z]` vectors; `[x, y, z, w]` quaternions | plain arrays |
+| `:matrix` | `Vector` objects from the `matrix` gem; array quaternions | `Vector` objects; array quaternions |
+| `:cglm` | `CGLM::Vec3` vectors and `CGLM::Quat` quaternions from `cglm_bindings` | `CGLM::Vec3` and `CGLM::Quat` |
 
-- Each adapter accepts only its own type: arrays are rejected under `:matrix`, and
-  `Vector`s are rejected under `:array`. Quaternions are always arrays.
-- The `:matrix` adapter requires the `matrix` gem (`require "matrix"`); it is not a
+- Each adapter accepts only its own types: arrays are rejected under `:matrix` and
+  `:cglm`, `Vector`s are rejected under `:array` and `:cglm`, and CGLM values are rejected
+  under `:array` and `:matrix`. Quaternions are arrays under `:array` and `:matrix`, and
+  `CGLM::Quat` under `:cglm`.
+- The `:matrix` adapter requires the `matrix` gem (`require "matrix"`) and the `:cglm`
+  adapter requires the `cglm_bindings` gem (`require "cglm_bindings"`); neither is a
   runtime dependency of `box3d_bindings`.
+- `:cglm` values use CGLM's float32 components. Vectors and quaternions are built with
+  `CGLM::Vec3` / `CGLM::Quat`, so their arithmetic and OpenGL upload helpers work directly
+  on values returned by Box3D.
 - Configure the adapter before creating worlds or values. Changing it affects values
   produced afterwards; values already returned keep their original type.
+
+```ruby
+require "cglm_bindings"
+
+Box3D.configure { |config| config.vector_adapter = :cglm }
+
+world = Box3D::World.new(gravity: CGLM::Vec3[0, -9.81, 0])
+body = world.create_body(
+  type: :dynamic,
+  position: CGLM::Vec3[0, 4, 0],
+  rotation: CGLM::Quat.from_axis_angle(CGLM::Vec3[0, 1, 0], Math::PI / 4)
+)
+body.position       # => CGLM::Vec3
+body.rotation       # => CGLM::Quat
+```
 
 ## Quick start
 
