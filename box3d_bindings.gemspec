@@ -24,6 +24,4 @@ Gem::Specification.new do |spec|
   spec.homepage      = "https://github.com/rubyrpg/box3d_bindings"
   spec.license       = "MIT"
   spec.required_ruby_version = ">= 3.3.1"
-
-  spec.add_dependency "matrix", "~> 0.3"
 end

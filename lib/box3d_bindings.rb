@@ -1,10 +1,51 @@
 # frozen_string_literal: true
 
 require_relative "box3d_bindings/version"
-require "matrix"
 require "box3d_native"
 
 module Box3D
+  # Global configuration for the value types returned and accepted by Box3D.
+  class Configuration
+    VECTOR_ADAPTERS = %i[array matrix].freeze
+
+    attr_reader :vector_adapter
+
+    def initialize
+      @vector_adapter = :array
+    end
+
+    # :array  - vectors are plain [x, y, z] arrays (default)
+    # :matrix - vectors are Vector objects from the matrix gem (requires "matrix")
+    def vector_adapter=(adapter)
+      unless adapter.is_a?(Symbol) && VECTOR_ADAPTERS.include?(adapter)
+        raise ArgumentError,
+              "Unknown vector adapter #{adapter.inspect}. Expected one of: #{VECTOR_ADAPTERS.join(', ')}"
+      end
+
+      ensure_matrix_available if adapter == :matrix
+      Native.set_vector_adapter(adapter)
+      @vector_adapter = adapter
+    end
+
+    private
+
+    def ensure_matrix_available
+      require "matrix"
+    rescue LoadError => e
+      raise LoadError, "The :matrix vector adapter requires the matrix gem (#{e.message})"
+    end
+  end
+
+  class << self
+    def config
+      @config ||= Configuration.new
+    end
+
+    def configure
+      yield config
+    end
+  end
+
   # Value objects returned by the world's event and query methods. The C
   # extension returns raw tuples; these wrap them with named accessors.
   ContactBeginEvent = Data.define(:shape_a, :shape_b)

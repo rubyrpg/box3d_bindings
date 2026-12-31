@@ -37,7 +37,7 @@ static VALUE cWorld;
 static VALUE cBody;
 static VALUE cShape;
 static VALUE eError;
-static VALUE cVector; // Vector (from the matrix gem)
+static VALUE cVector; // Vector (from the matrix gem), resolved when :matrix is selected
 static ID id_elements;
 
 static void world_free(void *ptr) {
@@ -195,30 +195,71 @@ static VALUE check_seq(VALUE value, long length, const char *what) {
   return array;
 }
 
-// Vectors are Vector objects (from the matrix gem). Reading the internal
-// @elements array directly avoids a Ruby-level to_a/validation round trip on
-// every call; plain arrays are still accepted for convenience.
-static VALUE parse_vector_components(VALUE value, long length, const char *what) {
-  if (rb_obj_is_kind_of(value, cVector)) {
-    VALUE elements = rb_ivar_get(value, id_elements);
-    if (!RB_TYPE_P(elements, T_ARRAY) || RARRAY_LEN(elements) != length) {
-      rb_raise(rb_eArgError, "%s must be a Vector with %ld elements", what, length);
-    }
-    return elements;
-  }
+// ---------------------------------------------------------------------------
+// Vector adapters
+// ---------------------------------------------------------------------------
+// A selected adapter slots its parse/build functions into active_vector_adapter
+// so vec_to_ruby/pos_to_ruby and parse_vec3/parse_pos call it directly, without
+// branching on the adapter kind.
 
-  VALUE array = rb_check_array_type(value);
-  if (NIL_P(array)) {
-    rb_raise(rb_eArgError, "%s must be a Vector or an Array", what);
+typedef VALUE (*vector_parser_fn)(VALUE value, const char *what);
+typedef VALUE (*vector_builder_fn)(double x, double y, double z);
+
+typedef struct {
+  vector_parser_fn parse;
+  vector_builder_fn build;
+} vector_adapter_t;
+
+// :array - vectors are plain [x, y, z] arrays.
+static VALUE vector_parse_array(VALUE value, const char *what) {
+  VALUE components = rb_check_array_type(value);
+  if (NIL_P(components)) {
+    rb_raise(rb_eArgError, "%s must be an Array when the vector adapter is :array", what);
   }
-  if (RARRAY_LEN(array) != length) {
-    rb_raise(rb_eArgError, "%s must have %ld elements", what, length);
+  if (RARRAY_LEN(components) != 3) {
+    rb_raise(rb_eArgError, "%s must have 3 elements", what);
   }
-  return array;
+  return components;
 }
 
+static VALUE vector_build_array(double x, double y, double z) {
+  return rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z));
+}
+
+// :matrix - vectors are Vector objects from the matrix gem. Their internal
+// @elements array is read/written directly to avoid a Ruby-level to_a /
+// Vector[] round trip.
+static VALUE vector_parse_matrix(VALUE value, const char *what) {
+  if (!rb_obj_is_kind_of(value, cVector)) {
+    rb_raise(rb_eArgError, "%s must be a Vector when the vector adapter is :matrix", what);
+  }
+  VALUE elements = rb_ivar_get(value, id_elements);
+  if (!RB_TYPE_P(elements, T_ARRAY) || RARRAY_LEN(elements) != 3) {
+    rb_raise(rb_eArgError, "%s must be a Vector with 3 elements", what);
+  }
+  return elements;
+}
+
+static VALUE vector_build_matrix(double x, double y, double z) {
+  VALUE vector = rb_obj_alloc(cVector);
+  rb_ivar_set(vector, id_elements, rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z)));
+  return vector;
+}
+
+static const vector_adapter_t vector_adapter_array = {
+  vector_parse_array,
+  vector_build_array,
+};
+
+static const vector_adapter_t vector_adapter_matrix = {
+  vector_parse_matrix,
+  vector_build_matrix,
+};
+
+static const vector_adapter_t *active_vector_adapter = &vector_adapter_array;
+
 static b3Vec3 parse_vec3(VALUE value, const char *what) {
-  VALUE components = parse_vector_components(value, 3, what);
+  VALUE components = active_vector_adapter->parse(value, what);
   b3Vec3 result;
   result.x = (float)to_double(RARRAY_AREF(components, 0), what);
   result.y = (float)to_double(RARRAY_AREF(components, 1), what);
@@ -227,7 +268,7 @@ static b3Vec3 parse_vec3(VALUE value, const char *what) {
 }
 
 static b3Pos parse_pos(VALUE value, const char *what) {
-  VALUE components = parse_vector_components(value, 3, what);
+  VALUE components = active_vector_adapter->parse(value, what);
   b3Pos result;
   result.x = to_double(RARRAY_AREF(components, 0), what);
   result.y = to_double(RARRAY_AREF(components, 1), what);
@@ -258,13 +299,8 @@ static b3Quat parse_quat(VALUE value, const char *what) {
   return q;
 }
 
-// Builds a Vector directly from components. Vector stores its elements in
-// @elements and performs no other initialization, so allocating and setting
-// the ivar avoids the Ruby-level Vector[] conversion.
 static VALUE vector_to_ruby(double x, double y, double z) {
-  VALUE vector = rb_obj_alloc(cVector);
-  rb_ivar_set(vector, id_elements, rb_ary_new_from_args(3, rb_float_new(x), rb_float_new(y), rb_float_new(z)));
-  return vector;
+  return active_vector_adapter->build(x, y, z);
 }
 
 static VALUE vec_to_ruby(b3Vec3 value) {
@@ -1398,13 +1434,26 @@ static VALUE shape_hash(VALUE self) {
 // Extension init
 // ---------------------------------------------------------------------------
 
-void Init_box3d_native(void) {
-  rb_require("matrix");
-  cVector = rb_const_get(rb_cObject, rb_intern("Vector"));
-  id_elements = rb_intern("@elements");
+// Internal entry point used by Box3D::Configuration#vector_adapter=.
+static VALUE native_set_vector_adapter(VALUE self, VALUE adapter) {
+  if (adapter == ID2SYM(rb_intern("matrix"))) {
+    cVector = rb_const_get(rb_cObject, rb_intern("Vector"));
+    id_elements = rb_intern("@elements");
+    active_vector_adapter = &vector_adapter_matrix;
+  } else if (adapter == ID2SYM(rb_intern("array"))) {
+    active_vector_adapter = &vector_adapter_array;
+  } else {
+    rb_raise(rb_eArgError, "unknown vector adapter");
+  }
+  return adapter;
+}
 
+void Init_box3d_native(void) {
   mBox3D = rb_define_module("Box3D");
   eError = rb_define_class_under(mBox3D, "Error", rb_eStandardError);
+
+  VALUE mNative = rb_define_module_under(mBox3D, "Native");
+  rb_define_module_function(mNative, "set_vector_adapter", native_set_vector_adapter, 1);
 
   cWorld = rb_define_class_under(mBox3D, "World", rb_cObject);
   rb_define_alloc_func(cWorld, world_alloc);

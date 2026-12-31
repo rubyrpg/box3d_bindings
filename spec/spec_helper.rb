@@ -20,12 +20,16 @@ module Box3DSpecHelpers
     steps.times { world.step(dt, sub_steps) }
   end
 
-  def expect_vec(actual, expected, tolerance: 1e-4)
-    expect(actual).to be_a(Vector)
+  def expect_components(actual, expected, tolerance: 1e-4)
     expect(actual.size).to eq(expected.length)
     expected.each_with_index do |value, index|
       expect(actual[index]).to be_within(tolerance).of(value)
     end
+  end
+
+  def expect_vec(actual, expected, tolerance: 1e-4)
+    expect(actual).to be_an(Array)
+    expect_components(actual, expected, tolerance: tolerance)
   end
 
   # Quaternions q and -q describe the same rotation, so compare absolute dot product.
@@ -47,5 +51,8 @@ RSpec.configure do |config|
   config.after do
     @created_worlds&.each(&:destroy)
     @created_worlds = nil
+    if Box3D.config.vector_adapter != :array
+      Box3D.configure { |box3d| box3d.vector_adapter = :array }
+    end
   end
 end
